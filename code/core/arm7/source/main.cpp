@@ -19,6 +19,7 @@
 #include "Arm7State.h"
 #include "ExitMode.h"
 #include "FramerateAdjustment.h"
+#include "Sound/GbaSound7.h"
 #include "mmc/tmio.h"
 
 static FsIpcService sFsIpcService;
@@ -29,6 +30,35 @@ static rtos_event_t sVBlankEvent;
 static volatile u8 sMcuIrqFlag = false;
 static Arm7State sState;
 static ExitMode sExitMode;
+static u8 sHostRtcCache[7];
+static u8 sHostRtcVBlankCount = 0;
+
+static void readHostRtcRaw()
+{
+    // Command 0x65 reads seven BCD date and time bytes from the DS clock.
+    u8 cmd = 0x65;
+    u8 dateTime[7];
+    rtcTransaction(&cmd, 1, dateTime, sizeof(dateTime));
+
+    const u32 irqState = rtos_disableIrqs();
+    for (u32 i = 0; i < sizeof(dateTime); ++i)
+        sHostRtcCache[i] = dateTime[i];
+    rtos_restoreIrqs(irqState);
+}
+
+extern "C" void arm7_publishHostRtcToSoundShared(gbas_shared_t* shared)
+{
+    if (!shared)
+        return;
+    const u32 irqState = rtos_disableIrqs();
+    auto& snapshot = shared->hostRtcDateTime;
+    const u8 sequence = snapshot[7] & 0xFEu;
+    snapshot[7] = sequence | 1u; // writer is updating the snapshot
+    for (u32 i = 0; i < 7; ++i)
+        snapshot[i] = sHostRtcCache[i];
+    snapshot[7] = sequence == 254u ? 2u : sequence + 2u;
+    rtos_restoreIrqs(irqState);
+}
 
 static void vblankIrq(u32 irqMask)
 {
@@ -108,6 +138,8 @@ static void initializeArm7()
     sio_setGpioSiIrq(false);
     sio_setGpioMode(RCNT0_L_MODE_GPIO);
 
+    readHostRtcRaw();
+
     if (isDSiMode())
     {
         TMIO_init();
@@ -136,6 +168,12 @@ static void updateArm7IdleState()
 {
     checkMcuIrq();
     sGbaSaveIpcService.Update();
+    if (++sHostRtcVBlankCount >= 60)
+    {
+        sHostRtcVBlankCount = 0;
+        readHostRtcRaw();
+        arm7_publishHostRtcToSoundShared(gSoundSharedData);
+    }
 
     if (sState == Arm7State::ExitRequested)
     {

@@ -20,4 +20,7 @@ typedef struct
     u8 soundCntX; // only enable flags
     u8 masterEnable;
     gbas_direct_channel_t directChannels[2];
+    // Own cache line for the ARM7 clock snapshot, separate from audio state.
+    // [0..6]: BCD fields. [7]: zero before init, odd while writing, even when stable.
+    volatile u8 hostRtcDateTime[8] __attribute__((aligned(32)));
 } gbas_shared_t;

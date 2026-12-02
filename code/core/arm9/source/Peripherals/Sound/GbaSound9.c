@@ -1,4 +1,5 @@
 #include "common.h"
+#include "cp15.h"
 #include <string.h>
 #include <libtwl/ipc/ipcFifoSystem.h>
 #include <libtwl/ipc/ipcFifo.h>
@@ -70,6 +71,8 @@ void gbas_init(void)
     memset(&gGbaSoundShared, 0, sizeof(gGbaSoundShared));
     resetFifo(&gGbaSoundShared.directChannels[0]);
     resetFifo(&gGbaSoundShared.directChannels[1]);
+    dc_flushRange(&gGbaSoundShared, sizeof(gGbaSoundShared));
+    dc_drainWriteBuffer();
     ipc_sendWordDirect(
         ((((u32)&gGbaSoundShared) >> 5) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
         (GBA_SOUND_IPC_CMD_SETUP << IPC_FIFO_MSG_CHANNEL_BITS) |

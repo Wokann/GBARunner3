@@ -6,6 +6,8 @@
 #include "GbaIoRegOffsets.h"
 #include "GbaSoundIpcService.h"
 
+extern "C" void arm7_publishHostRtcToSoundShared(gbas_shared_t* shared);
+
 void GbaSoundIpcService::OnMessageReceived(u32 data)
 {
     auto cmd = static_cast<GbaSoundIpcCommand>(data & 0x7);
@@ -15,6 +17,7 @@ void GbaSoundIpcService::OnMessageReceived(u32 data)
         {
             auto sharedData = reinterpret_cast<gbas_shared_t*>((data >> 3) << 5);
             gbas_init(sharedData);
+            arm7_publishHostRtcToSoundShared(sharedData);
             sndt_start();
             SendResponseMessage(0);
             break;

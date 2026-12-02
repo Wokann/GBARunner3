@@ -255,6 +255,13 @@ SECTIONS
 		__ewram_bss_start__ = ABSOLUTE(.);
 		*(.ewram.bss*)
 		. = ALIGN(4);    /* REQUIRED. LD is flaky without it. */
+		/* Memory-only RFU diagnostics: kept INSIDE the bss/MPU data window,
+		   at the very end so no existing symbol moves. */
+		. = ALIGN(32);
+		__rfu_diag_start = ABSOLUTE(.);
+		. = . + 0x280;
+		__rfu_diag_end = ABSOLUTE(.);
+		. = ALIGN(4);
 	} >ewram :NONE
 
 	__ewram_bss_end = . ;

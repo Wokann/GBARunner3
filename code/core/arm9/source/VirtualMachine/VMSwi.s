@@ -19,6 +19,11 @@ arm_func vm_swi
 #endif
     ldrb r13, [lr, #-2]
 hicodeContinue:
+    cmp r13, #0x95
+        blo 1f
+    cmp r13, #0x99
+        bls rfu_swi
+1:
     cmp r13, #0x7F
         beq vm_returnFromYield // 0x7F
         bhi patch_swiHandler // 0x80 and up
@@ -91,6 +96,8 @@ hicodeLoadFromCache:
     bic r13, r13, #0xFE000000
     mcr p15, 3, r13, c15, c0, 0 // set index
     mrc p15, 3, r13, c15, c3, 0 // read data
+    tst lr, #2
+    moveq r13, r13, lsr #16
     and r13, r13, #0xFF
     b hicodeContinue
 #endif

@@ -18,6 +18,7 @@
 #include "Emulator/IoRegisters.h"
 #include "Core/Environment.h"
 #include "Peripherals/DmaTransfer.h"
+#include "Peripherals/Rfu.h"
 #include "Logger/NitroEmulatorOutputStream.h"
 #include "Logger/PlainLogger.h"
 #include "Logger/NullLogger.h"
@@ -520,6 +521,28 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     delete sSplashScreen;
     sSplashScreen = nullptr;
 
+    memset(emu_ioRegisters, 0, sizeof(emu_ioRegisters));
+    memu_initializeArmDispatchTable();
+    vm_initializeUndefinedArmTable();
+    setupJit();
+    const bool enableRfu = gAppSettingsService.GetAppSettings().runSettings.enableRfu;
+    unsigned rfuInstall = 0;
+    if (enableRfu)
+        rfuInstall = rfu_install(gRomHeader.gameCode, gRomHeader.softwareVersion);
+    if (rfuInstall == 3)
+    {
+        // Wait silently for ARM7 to finish TWL->NTR WiFi switch and lwifi_init()
+        // before gbas_init() starts high-priority SoundThread and GBA VM starts SD traffic.
+        volatile u16& vcount = *reinterpret_cast<volatile u16*>(0x04000006);
+        for (unsigned i = 0; i < 45; ++i)
+        {
+            if (rfu_radioReport().stage >= 2)
+                break;
+            while (vcount >= 192) {}
+            while (vcount < 192) {}
+        }
+    }
+
     const auto& displaySettings = gAppSettingsService.GetAppSettings().displaySettings;
     gGbaDisplayConfigurationService.ApplyDisplaySettings(displaySettings);
     if (displaySettings.enableCenterAndMask)
@@ -533,14 +556,13 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     memset((void*)GFX_BG_MAIN, 0, 64 * 1024);
     memset((void*)((u32)GFX_BG_MAIN + 0x40000), 0, 128 * 1024); // vram B
     memset((void*)GFX_OBJ_MAIN, 0, 32 * 1024);
-    memset(emu_ioRegisters, 0, sizeof(emu_ioRegisters));
-    memu_initializeArmDispatchTable();
-    vm_initializeUndefinedArmTable();
-    setupJit();
     dma_init();
     gbas_init();
+    extern u8 __ewram_start[], __ewram_end[];
+    dc_flushRange(__ewram_start, (u32)(__ewram_end - __ewram_start));
     dc_flushRange((void*)ROM_LINEAR_DS_ADDRESS, ROM_LINEAR_SIZE);
     dc_flushRange(gGbaBios, sizeof(gGbaBios));
+    dc_drainWriteBuffer();
     ic_invalidateAll();
     setupWramInstructionCache();
     setupRomInstructionCache();

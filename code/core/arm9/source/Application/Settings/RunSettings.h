@@ -37,4 +37,7 @@ public:
 
     /// @brief Specifies whether the bios boot animation should be skipped.
     bool16 skipBiosIntro = false;
+
+    /// @brief Enables the experimental local RFU adapter for matching games.
+    bool16 enableRfu = false;
 };

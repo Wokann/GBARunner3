@@ -12,6 +12,7 @@
 #include <libtwl/gfx/gfxStatus.h>
 #include <libtwl/i2c/i2cMcu.h>
 #include <libtwl/spi/spiPmic.h>
+#include <libtwl/timer/timer.h>
 #include "IpcServices/FsIpcService.h"
 #include "IpcServices/GbaSoundIpcService.h"
 #include "IpcServices/SystemIpcService.h"
@@ -19,20 +20,58 @@
 #include "Arm7State.h"
 #include "ExitMode.h"
 #include "FramerateAdjustment.h"
+#include "Wireless/RfuRadio.h"
 #include "mmc/tmio.h"
+
+// Timer 2 is free on ARM7 (Timer 0/1: SoundThread, Timer 3: GbSound).
+// 33.513982 MHz / 64 = 523.656 kHz; 1047 ticks ~= 2.00 ms (~500 Hz).
+static constexpr int RADIO_TIMER = 2;
+static constexpr u16 RADIO_TIMER_RELOAD = static_cast<u16>(0x10000 - 1047);
 
 static FsIpcService sFsIpcService;
 static GbaSoundIpcService sGbaSoundIpcService;
 static SystemIpcService sSystemIpcService;
 static GbaSaveIpcService sGbaSaveIpcService;
 static rtos_event_t sVBlankEvent;
+static volatile u8 sVBlankFlag = false;
+static bool sRadioTimerStarted = false;
 static volatile u8 sMcuIrqFlag = false;
 static Arm7State sState;
 static ExitMode sExitMode;
 
 static void vblankIrq(u32 irqMask)
 {
+    sVBlankFlag = true;
     rtos_signalEvent(&sVBlankEvent);
+}
+
+static void radioTimerIrq(u32 irqMask)
+{
+    rtos_signalEvent(&sVBlankEvent);
+}
+
+static void startRadioTimer()
+{
+    if (sRadioTimerStarted)
+        return;
+    sRadioTimerStarted = true;
+    tmr_stop(RADIO_TIMER);
+    tmr_configure(RADIO_TIMER, TMCNT_H_CLK_SYS_DIV_64, RADIO_TIMER_RELOAD, true);
+    u32 irq = RTOS_IRQ_TIMER(RADIO_TIMER);
+    rtos_disableIrqMask(irq);
+    rtos_ackIrqMask(irq);
+    rtos_setIrqFunc(irq, radioTimerIrq);
+    rtos_enableIrqMask(irq);
+    tmr_start(RADIO_TIMER);
+}
+
+static void stopRadioTimer()
+{
+    if (!sRadioTimerStarted)
+        return;
+    tmr_stop(RADIO_TIMER);
+    rtos_disableIrqMask(RTOS_IRQ_TIMER(RADIO_TIMER));
+    sRadioTimerStarted = false;
 }
 
 static void mcuIrq(u32 irq2Mask)
@@ -77,6 +116,7 @@ static void initializeIpcServices()
     sGbaSoundIpcService.Start();
     sSystemIpcService.Start();
     sGbaSaveIpcService.Start();
+    rfu_radioRegister();
 }
 
 static void initializeVBlankIrq()
@@ -134,8 +174,22 @@ static void initializeArm7()
 
 static void updateArm7IdleState()
 {
-    checkMcuIrq();
-    sGbaSaveIpcService.Update();
+    const bool isVBlank = mem_swapByte(false, &sVBlankFlag) != 0;
+    if (isVBlank)
+    {
+        checkMcuIrq();
+        sGbaSaveIpcService.Update();
+    }
+    rfu_radioUpdate(isVBlank);
+    const bool wantsFast = rfu_radioWantsFastPoll();
+    if (wantsFast && !sRadioTimerStarted)
+    {
+        startRadioTimer();
+    }
+    else if (!wantsFast && sRadioTimerStarted)
+    {
+        stopRadioTimer();
+    }
 
     if (sState == Arm7State::ExitRequested)
     {
@@ -165,6 +219,7 @@ static bool performExit(ExitMode exitMode)
 
 static void updateArm7ExitRequestedState()
 {
+    stopRadioTimer();
     if (sGbaSaveIpcService.FlushSaveIfDirty())
     {
         performExit(sExitMode);

@@ -2,6 +2,7 @@
 #include <string.h>
 #include <libtwl/mem/memSwap.h>
 #include "MemFastSearch.h"
+#include "GbaHeader.h"
 #include "Save.h"
 #include "SaveSlot2.h"
 #include "SaveSwi.h"
@@ -10,6 +11,8 @@
 #include "MemoryEmulator/RomDefs.h"
 #include "SaveFlash.h"
 #include "VirtualMachine/VMNestedIrq.h"
+
+extern GbaHeader gRomHeader;
 
 #define MAKER_ID_MACRONIX           0xC2
 #define DEVICE_ID_MACRONIX_512K     0x1C
@@ -181,7 +184,13 @@ static u16 programFlashByte1M(u16 secNo, u32 offset, u8 data)
     // Flush once per sector instead of once per byte: per-byte f_sync is far
     // too slow for 1M flash (games time out and report a save failure). The
     // data is still in the FatFs buffer, so verify reads it back correctly.
-    if (sLastFlashSector != secNo)
+    // These games write the new save slot's signature separately at trade commit.
+    const bool commitsPokemonTrade = offset == 0xff8 && data == 0x25 &&
+        (gRomHeader.gameCode == GAMECODE("BPRJ") || gRomHeader.gameCode == GAMECODE("BPGJ") ||
+         gRomHeader.gameCode == GAMECODE("BPEJ") || gRomHeader.gameCode == GAMECODE("BPEE") ||
+         gRomHeader.gameCode == GAMECODE("BPRE") || gRomHeader.gameCode == GAMECODE("BPGE")) &&
+        gRomHeader.softwareVersion == 0;
+    if (sLastFlashSector != secNo || commitsPokemonTrade)
     {
         sav_flushSaveFileFromUserMode();
         sLastFlashSector = secNo;

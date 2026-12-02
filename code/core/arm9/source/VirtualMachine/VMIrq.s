@@ -29,7 +29,7 @@ arm_func emu_hblankIrqReturn
         bne emu_arm7Irq
 arm_func emu_arm7IrqReturn
     tst r4, #1 // VBLANK IRQ
-        bne emu_vblankIrq
+        bne rfu_vblankEntry
 arm_func emu_vblankIrqReturn
 
     ldr r13, DTCM(vm_hwIrqMask)
